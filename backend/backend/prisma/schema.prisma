@@ -1,0 +1,380 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum StaffRole {
+  ORGANIZER
+  VOLUNTEER
+}
+enum EventStatus {
+  DRAFT
+  OPEN
+  CLOSED
+  COMPLETED
+}
+enum RegistrationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+enum WorkstationStatus {
+  AVAILABLE
+  OCCUPIED
+  INACTIVE
+}
+enum CouponType {
+  FOOD
+  WIFI
+}
+enum CouponStatus {
+  ISSUED
+  REDEEMED
+  CANCELLED
+}
+enum ResultStatus {
+  PENDING
+  SELECTED
+  NOT_SELECTED
+}
+enum JoinStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  CANCELLED
+}
+enum IndividualStatus {
+  PENDING
+  MATCHED
+  CANCELLED
+}
+
+model College {
+  id                 Int      @id @default(autoincrement())
+  name               String   @unique
+  code               String   @unique
+  city               String?
+  state              String?
+  website            String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  hostedEvents       Event[]
+  members            TeamMember[]
+  joinRequests       TeamJoinRequest[]
+  individualRequests IndividualParticipationRequest[]
+}
+
+model Event {
+  id                   Int         @id @default(autoincrement())
+  hostCollegeId        Int
+  name                 String
+  description          String      @db.Text
+  venue                String
+  startDate            DateTime
+  endDate              DateTime
+  registrationDeadline DateTime
+  minTeamSize          Int         @default(1)
+  maxTeamSize          Int         @default(4)
+  status               EventStatus @default(DRAFT)
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
+
+  hostCollege        College @relation(fields: [hostCollegeId], references: [id], onDelete: Restrict)
+  teams              Team[]
+  members            TeamMember[]
+  rooms              Room[]
+  staff              EventStaff[]
+  coupons            Coupon[]
+  joinRequests       TeamJoinRequest[]
+  individualRequests IndividualParticipationRequest[]
+  scanLogs           ScanLog[]
+
+  @@index([status])
+}
+
+model StaffUser {
+  id           Int       @id @default(autoincrement())
+  name         String
+  email        String    @unique
+  passwordHash String
+  role         StaffRole
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  eventStaff       EventStaff[]
+  reviewedTeams    Team[]            @relation("TeamReviewer")
+  allocations      RoomAllocation[]  @relation("AllocatedBy")
+  checkIns         CheckIn[]
+  redeemedCoupons  Coupon[]          @relation("CouponRedeemer")
+  publishedResults FinalResult[]     @relation("ResultPublisher")
+  reviewedJoins    TeamJoinRequest[] @relation("JoinReviewer")
+  scanLogs         ScanLog[]
+  notifications    Notification[]
+}
+
+model EventStaff {
+  id          Int       @id @default(autoincrement())
+  eventId     Int
+  staffUserId Int
+  eventRole   StaffRole @default(VOLUNTEER)
+  assignedAt  DateTime  @default(now())
+
+  event     Event     @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  staffUser StaffUser @relation(fields: [staffUserId], references: [id], onDelete: Restrict)
+
+  @@unique([eventId, staffUserId])
+}
+
+model Team {
+  id                 Int                @id @default(autoincrement())
+  eventId            Int
+  teamName           String
+  registrationCode   String             @unique
+  registrationStatus RegistrationStatus @default(PENDING)
+  lookingForMembers  Boolean            @default(false)
+  reviewedById       Int?
+  reviewNote         String?            @db.Text
+  reviewedAt         DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  event         Event              @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  reviewedBy    StaffUser?         @relation("TeamReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  members       TeamMember[]
+  project       ProjectSubmission?
+  allocation    RoomAllocation?
+  qrPass        QrPass?
+  checkIn       CheckIn?
+  result        FinalResult?
+  joinRequests  TeamJoinRequest[]
+  notifications Notification[]
+
+  // MySQL compares strings case-insensitively, so this also blocks "Team A" vs "team a".
+  @@unique([eventId, teamName])
+  @@index([eventId, registrationStatus])
+}
+
+model TeamMember {
+  id        Int      @id @default(autoincrement())
+  teamId    Int
+  eventId   Int
+  collegeId Int
+  name      String
+  email     String
+  phone     String
+  studentId String
+  skills    String   @db.Text
+  isLeader  Boolean  @default(false)
+  // Equals teamId for the leader and NULL for everyone else. Because it is UNIQUE,
+  // the database itself guarantees at most one leader per team.
+  leaderKey Int?     @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  team    Team     @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  event   Event    @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  college College  @relation(fields: [collegeId], references: [id], onDelete: Restrict)
+  coupons Coupon[]
+
+  @@unique([eventId, email])
+  @@unique([eventId, collegeId, studentId])
+  @@index([teamId])
+}
+
+model ProjectSubmission {
+  id               Int      @id @default(autoincrement())
+  teamId           Int      @unique
+  projectTitle     String
+  problemStatement String   @db.Text
+  proposedSolution String   @db.Text
+  pptFilePath      String
+  originalFileName String
+  submittedAt      DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Restrict)
+}
+
+model Room {
+  id         Int      @id @default(autoincrement())
+  eventId    Int
+  roomNumber String
+  location   String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  event        Event         @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  workstations Workstation[]
+
+  @@unique([eventId, roomNumber])
+}
+
+model Workstation {
+  id                Int               @id @default(autoincrement())
+  roomId            Int
+  workstationNumber Int
+  status            WorkstationStatus @default(AVAILABLE)
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  room       Room            @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  allocation RoomAllocation?
+
+  @@unique([roomId, workstationNumber])
+  @@index([status])
+}
+
+model RoomAllocation {
+  id            Int      @id @default(autoincrement())
+  teamId        Int      @unique // a team has at most one current allocation
+  workstationId Int      @unique // a workstation hosts at most one team
+  allocatedById Int?
+  allocatedAt   DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  team        Team        @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  workstation Workstation @relation(fields: [workstationId], references: [id], onDelete: Restrict)
+  allocatedBy StaffUser?  @relation("AllocatedBy", fields: [allocatedById], references: [id], onDelete: SetNull)
+}
+
+model QrPass {
+  id        Int       @id @default(autoincrement())
+  teamId    Int       @unique
+  tokenHash String    @unique // SHA-256 of the QR token; the raw token is never stored
+  nonce     String // lets the server re-derive the token for the verified team
+  isActive  Boolean   @default(true)
+  issuedAt  DateTime  @default(now())
+  revokedAt DateTime?
+
+  team Team @relation(fields: [teamId], references: [id], onDelete: Restrict)
+
+  @@map("QRPass")
+}
+
+model CheckIn {
+  id          Int      @id @default(autoincrement())
+  teamId      Int      @unique // one check-in per team
+  volunteerId Int
+  checkedInAt DateTime @default(now())
+
+  team      Team      @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  volunteer StaffUser @relation(fields: [volunteerId], references: [id], onDelete: Restrict)
+}
+
+model Coupon {
+  id           Int          @id @default(autoincrement())
+  eventId      Int
+  teamMemberId Int
+  type         CouponType
+  code         String       @unique
+  status       CouponStatus @default(ISSUED)
+  issuedAt     DateTime     @default(now())
+  redeemedAt   DateTime?
+  redeemedById Int?
+
+  event      Event      @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  teamMember TeamMember @relation(fields: [teamMemberId], references: [id], onDelete: Restrict)
+  redeemedBy StaffUser? @relation("CouponRedeemer", fields: [redeemedById], references: [id], onDelete: SetNull)
+
+  @@unique([teamMemberId, type]) // exactly one FOOD and one WIFI coupon per member
+  @@index([eventId, type, status])
+}
+
+model FinalResult {
+  id            Int          @id @default(autoincrement())
+  teamId        Int          @unique
+  totalScore    Float?
+  judgeRemarks  String?      @db.Text
+  adminNotes    String?      @db.Text
+  result        ResultStatus @default(PENDING)
+  showScore     Boolean      @default(true)
+  isPublished   Boolean      @default(false)
+  publishedAt   DateTime?
+  publishedById Int?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  team        Team       @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  publishedBy StaffUser? @relation("ResultPublisher", fields: [publishedById], references: [id], onDelete: SetNull)
+}
+
+model TeamJoinRequest {
+  id             Int        @id @default(autoincrement())
+  eventId        Int
+  teamId         Int
+  applicantName  String
+  applicantEmail String
+  applicantPhone String?
+  studentId      String
+  collegeId      Int
+  skills         String     @db.Text
+  preferredRole  String
+  message        String?    @db.Text
+  status         JoinStatus @default(PENDING)
+  reviewedById   Int?
+  reviewedAt     DateTime?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  event      Event      @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  team       Team       @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  college    College    @relation(fields: [collegeId], references: [id], onDelete: Restrict)
+  reviewedBy StaffUser? @relation("JoinReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([teamId, applicantEmail])
+  @@index([eventId, status])
+}
+
+model IndividualParticipationRequest {
+  id             Int              @id @default(autoincrement())
+  eventId        Int
+  applicantName  String
+  applicantEmail String
+  applicantPhone String?
+  studentId      String
+  collegeId      Int
+  skills         String           @db.Text
+  preferredRole  String
+  status         IndividualStatus @default(PENDING)
+  matchedTeamId  Int?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  event   Event   @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  college College @relation(fields: [collegeId], references: [id], onDelete: Restrict)
+
+  @@unique([eventId, applicantEmail])
+}
+
+model Notification {
+  id          Int       @id @default(autoincrement())
+  teamId      Int?
+  staffUserId Int?
+  title       String
+  message     String    @db.Text
+  type        String    @default("INFO")
+  readAt      DateTime?
+  createdAt   DateTime  @default(now())
+
+  team      Team?      @relation(fields: [teamId], references: [id], onDelete: Restrict)
+  staffUser StaffUser? @relation(fields: [staffUserId], references: [id], onDelete: Restrict)
+}
+
+model ScanLog {
+  id          Int      @id @default(autoincrement())
+  eventId     Int?
+  volunteerId Int
+  outcome     String
+  createdAt   DateTime @default(now())
+
+  event     Event?    @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  volunteer StaffUser @relation(fields: [volunteerId], references: [id], onDelete: Restrict)
+
+  @@index([eventId, createdAt])
+}
